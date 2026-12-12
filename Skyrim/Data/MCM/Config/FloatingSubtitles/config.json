@@ -29,6 +29,15 @@
           }
         },
         {
+          "id": "bCinematicFallback:Settings",
+          "text": "$FSUB_CinematicFallback_Text",
+          "type": "toggle",
+          "help": "$FSUB_CinematicFallback_Help",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
           "type": "empty"
         },
         {

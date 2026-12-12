@@ -5,9 +5,35 @@
 #include "RayCaster.h"
 #include "SettingLoader.h"
 
+namespace
+{
+	// [PATCH: cinematic-fallback]
+	// Cinematic Conversation Camera (SceneDirector.dll) raises the global
+	// "PhotoMode_IsActive" above 0.5 exactly while it films other people's
+	// conversations, and lowers it afterwards. If Photo Mode isn't installed,
+	// SceneDirector creates this global in memory (not in a plugin, not in the
+	// save), so the lookup still works. When SceneDirector/Some other raiser
+	// isn't present the global is missing, this returns false, and behaviour is
+	// identical to the unpatched plugin.
+	bool IsCinematicSceneActive()
+	{
+		static RE::TESGlobal* global = nullptr;
+		// The camera mod publishes this global at data load. Keep retrying until
+		// it shows up, so an early call here can't cache a permanent null.
+		// Once found it's a cheap cached pointer for all later subtitle ticks.
+		if (!global) {
+			global = RE::TESForm::LookupByEditorID<RE::TESGlobal>("PhotoMode_IsActive"sv);
+		}
+		return global && global->value > 0.5f;
+	}
+}
+
 std::pair<bool, bool> Manager::MCMSettings::LoadMCMSettings(const CSimpleIniA& a_ini)
 {
 	previous = current;
+
+	// [PATCH: cinematic-fallback]
+	current.cinematicFallback = a_ini.GetBoolValue("Settings", "bCinematicFallback", current.cinematicFallback);
 
 	current.showGeneralSubtitles = a_ini.GetBoolValue("Settings", "bGeneralSubtitles", current.showGeneralSubtitles);
 	current.showDialogueSubtitles = a_ini.GetBoolValue("Settings", "bDialogueSubtitles", current.showDialogueSubtitles);
@@ -106,6 +132,12 @@ bool Manager::HandlesGeneralSubtitles() const
 
 bool Manager::ShowGeneralSubtitles() const
 {
+	// [PATCH: cinematic-fallback] Hand general subtitles to the vanilla HUD
+	// while a cinematic camera films an NPC conversation, so they stay at the
+	// fixed bottom position instead of floating off a close-up frame.
+	if (settings.current.cinematicFallback && IsCinematicSceneActive()) {
+		return false;
+	}
 	return "bGeneralSubtitles:Interface"_pref.value() && settings.current.showGeneralSubtitles;
 }
 

@@ -40,6 +40,11 @@ private:
 			bool showGeneralSubtitles{ true };
 			bool showDialogueSubtitles{ false };
 			bool showDualSubs{ false };
+			// [PATCH: cinematic-fallback] While a cinematic conversation camera is
+			// filming other people's conversations, hand general subtitles back to
+			// the vanilla HUD (fixed position) so they don't fly off-screen on a
+			// tight close-up. Enabled by default; set bCinematicFallback=0 to disable.
+			bool cinematicFallback{ true };
 		};
 
 		StoredSettings    previous{};
