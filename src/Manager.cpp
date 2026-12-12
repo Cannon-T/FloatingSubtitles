@@ -1,5 +1,7 @@
 #include "Manager.h"
 
+#include <algorithm>
+
 #include "Compatibility.h"
 #include "ImGui/Util.h"
 #include "RayCaster.h"
@@ -7,6 +9,62 @@
 
 namespace
 {
+	// [PATCH: onscreen-clamp]
+	// Keep the whole wrapped subtitle block inside the viewport. Visibility is
+	// tested against the speaker's body, but the anchor is the head node plus
+	// fHeadOffset; near a close-up that anchor can project outside the screen
+	// while the body still tests kVisible. In that case the old code drew the
+	// text off-screen and skipped the offscreen fallback entirely -> nothing
+	// was shown. Here the anchor is clamped by the real wrapped width/height,
+	// so within the screen bounds this is a no-op and only off-screen anchors
+	// get pulled back onto the edge.
+	void ClampSubtitlePos(DualSubtitle::ScreenParams& a_params, const DualSubtitle& a_sub)
+	{
+		const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+		if (displaySize.x <= 0.0f || displaySize.y <= 0.0f) {
+			return;
+		}
+
+		const float lineHeight = ImGui::GetTextLineHeight();
+		float       halfWidth = 0.0f;
+		std::size_t primaryLines = 0;
+		std::size_t secondaryLines = 0;
+
+		for (const auto& line : a_sub.primary.lines) {
+			halfWidth = std::max(halfWidth, line.sizeX * 0.5f);
+			++primaryLines;
+		}
+		for (const auto& line : a_sub.secondary.lines) {
+			halfWidth = std::max(halfWidth, line.sizeX * 0.5f);
+			++secondaryLines;
+		}
+		if (!a_params.speakerName.empty()) {
+			halfWidth = std::max(halfWidth, ImGui::CalcTextSize((a_params.speakerName + ":").c_str()).x * 0.5f);
+		}
+
+		const float padX = std::min(8.0f, displaySize.x * 0.02f);
+		const float padY = std::min(8.0f, displaySize.y * 0.02f);
+
+		// Text is drawn upward from posY. DrawSubtitle takes posY by reference,
+		// so with dual subtitles the secondary block and the primary block stack
+		// (secondary is additionally offset up by spacing); the speaker name
+		// then adds one more line above them.
+		float textHeight = static_cast<float>(primaryLines) * lineHeight;
+		if (secondaryLines > 0) {
+			textHeight += static_cast<float>(secondaryLines) * lineHeight + a_params.spacing * lineHeight;
+		}
+		if (!a_params.speakerName.empty()) {
+			textHeight += lineHeight;
+		}
+
+		const auto clamped = [](float value, float low, float high) {
+			return low <= high ? std::clamp(value, low, high) : (low + high) * 0.5f;
+		};
+
+		a_params.pos.x = clamped(a_params.pos.x, halfWidth + padX, displaySize.x - halfWidth - padX);
+		a_params.pos.y = clamped(a_params.pos.y, textHeight + padY, displaySize.y - padY);
+	}
+
 	// [PATCH: cinematic-fallback]
 	// Cinematic Conversation Camera (SceneDirector.dll) raises the global
 	// "PhotoMode_IsActive" above 0.5 exactly while it films other people's
@@ -183,12 +241,13 @@ const DualSubtitle& Manager::GetProcessedSubtitle(const RE::BSString& a_subtitle
 	return it->second;
 }
 
-void Manager::DrawProcessedSubtitle(const RE::BSString& a_subtitle, const DualSubtitle::ScreenParams& a_params)
+void Manager::DrawProcessedSubtitle(const RE::BSString& a_subtitle, DualSubtitle::ScreenParams a_params)
 {
 	{
 		ReadLocker writeLock(subtitleLock);
 		if (auto it = processedSubtitles.find(a_subtitle.c_str()); it != processedSubtitles.end()) {
 			it->second.EnsureWrapped();
+			ClampSubtitlePos(a_params, it->second);
 			it->second.DrawDualSubtitle(a_params);
 			return;
 		}
@@ -197,6 +256,7 @@ void Manager::DrawProcessedSubtitle(const RE::BSString& a_subtitle, const DualSu
 	WriteLocker writeLock(subtitleLock);
 	auto [it, inserted] = processedSubtitles.try_emplace(a_subtitle.c_str(), CreateDualSubtitles(a_subtitle.c_str()));
 	it->second.EnsureWrapped();
+	ClampSubtitlePos(a_params, it->second);
 	it->second.DrawDualSubtitle(a_params);
 }
 
