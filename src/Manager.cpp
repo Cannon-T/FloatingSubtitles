@@ -308,6 +308,18 @@ void Manager::UpdateSubtitleInfo(RE::SubtitleInfoEx& a_subInfo, bool a_buildOffs
 		return;
 	}
 
+	// [PATCH: dialogue-speaker-name] The current conversation speaker stays in
+	// the DialogueMenu text field (vanilla's fixed position) instead of floating.
+	// Route it through BuildOffscreenSubtitle so the name can be prepended there;
+	// the DialogueMenu hook suppresses vanilla's own line, so no duplicate.
+	if (isDialogueSpeaker) {
+		if (a_buildOffscreenSubs) {
+			BuildOffscreenSubtitle(ref, a_subInfo.subtitle, true);
+		}
+		a_subInfo.setFlag(SubtitleFlag::kSkip, true);
+		return;
+	}
+
 	if (!ref->IsActor() || (ref->IsPlayerRef() && RE::PlayerCamera::GetSingleton()->IsInFirstPerson())) {
 		if (a_buildOffscreenSubs) {
 			BuildOffscreenSubtitle(ref, a_subInfo.subtitle, isDialogueSpeaker);
@@ -381,7 +393,18 @@ void Manager::BuildOffscreenSubtitle(const RE::TESObjectREFRPtr& a_speaker, cons
 
 	auto scaleformSub = GetScaleformSubtitle(a_subtitle, dualSubs);
 	if (a_dialogueSubtitle) {
-		talkingActivatorSub = scaleformSub;
+		// [PATCH: dialogue-speaker-name] Prepend the speaker name to dialogue
+		// subtitles using the same source/color as the floating and offscreen
+		// ones. Obeys the existing bShowSpeakerName MCM switch.
+		if (settings.showSpeakerName) {
+			if (std::string name = ModAPIHandler::GetSingleton()->GetReferenceName(a_speaker); !name.empty()) {
+				talkingActivatorSub = std::format("<font color='#{:06X}'>{}</font>: {}", speakerColorU32, name, scaleformSub);
+			} else {
+				talkingActivatorSub = scaleformSub;
+			}
+		} else {
+			talkingActivatorSub = scaleformSub;
+		}
 	} else {
 		if (std::string name = ModAPIHandler::GetSingleton()->GetReferenceName(a_speaker); !name.empty()) {
 			offscreenSub.append(std::format("<font color='#{:06X}'>{}</font>: {}", speakerColorU32, name, scaleformSub));

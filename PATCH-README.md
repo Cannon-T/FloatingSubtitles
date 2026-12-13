@@ -1,8 +1,41 @@
 # 浮动字幕补丁集（cinematic-fallback 分支）
 
-本分支含两个补丁：`cinematic-fallback`（电影镜头回退）与
-`onscreen-clamp`（锚点出画时夹回画面内）。下面先讲电影镜头回退，
-`onscreen-clamp` 单独一节。
+本分支含三个补丁：`cinematic-fallback`（电影镜头回退）、
+`onscreen-clamp`（锚点出画时夹回画面内）与
+`dialogue-speaker-name`（对话字幕显示说话人）。
+
+## 补丁三：对话字幕显示说话人 (dialogue-speaker-name)
+
+**问题**：原版两条字幕通道不同。普通字幕走 HUD `ShowSubtitle`，受
+`bShowSubtitleSpeakerName` 控制，自带「名字: 台词」；对话字幕走
+`DialogueMenu.ShowDialogueText`，原版不带名字。之前 `bDialogueSubtitles=0`，
+对话字幕完全交还原版，所以没有名字。浮动字幕的 `bShowSpeakerName` 只作用于
+它自己 ImGui 画的头顶字幕，够不着对话框那行。
+
+**做法**：三块现成零件拼起来——
+
+1. `UpdateSubtitleInfo()` 里对 `isDialogueSpeaker` 单独分支：不浮动，走
+   `BuildOffscreenSubtitle(..., true)` 并 `kSkip`。位置仍在 DialogueMenu 文本框，
+   CCC 的移动黑条功能只搬该文本框，不影响内容。
+2. `BuildOffscreenSubtitle()` 的对话分支拼上名字，复用
+   `ModAPIHandler::GetReferenceName()`（接 NND 的 `kSubtitles` 命名上下文）与
+   `speakerColorU32` 颜色，受现有 `bShowSpeakerName` 开关控制。
+3. `HandlesDialogueSubtitles()` 为真时，`DialogueMenu_ProcessMessage` hook 会吞掉
+   原版 `showText` 消息，因此只有我们注入的带名字版本，不会重影。
+
+| 文件 | 改动 |
+|---|---|
+| `src/Manager.cpp` | `UpdateSubtitleInfo()` 增 `isDialogueSpeaker` 分支；`BuildOffscreenSubtitle()` 对话分支拼名字 |
+
+**启用条件**：MOD 的 `bDialogueSubtitles=1`（且原版 `Interface\Skyrim.ini` 的
+`bDialogueSubtitles=1`，默认开）。未装 Alternate Conversation Camera（源码里
+`!ACCInstalled()` 判断）；装了 CCC（SceneDirector.dll）不受影响。
+名字开关沿用 `bShowSpeakerName`，不需要新增 MCM 项。
+
+**验证要点**：玩家与 NPC 对话时，底部字幕前出现带颜色的说话人名字；NPC 之间
+闲聊仍走浮动、头顶带名字（若有开）；关掉 `bShowSpeakerName` 后对话名字消失。
+
+---
 
 ## 补丁二：锚点出画夹取 (onscreen-clamp)
 
@@ -84,15 +117,17 @@ cmake --build --preset vs2022-se
 
 ## 安装到 MO2
 
-1. 只替换 DLL：`D:\iniRePather-Skyrim\mods\浮动字幕-Floating Subtitles\SKSE\Plugins\po3_FloatingSubtitles.dll`
+1. 只替换 DLL：`D:\iniRePather-Skyrim\mods\[MY]浮动字幕-Floating Subtitles\SKSE\Plugins\po3_FloatingSubtitles.dll`
    （先备份原 DLL）。覆盖后为保险可删掉同目录的 `.pdb`。
 2. 把补丁自带的 `Skyrim\Data\MCM\Config\FloatingSubtitles\{config.json,settings.ini}` 和
    `Interface\Translations\FloatingSubtitles_*.txt` 覆盖到 mod 对应目录。
    - 注意：实际生效的用户配置在 `overwrite\MCM\Settings\FloatingSubtitles.ini`，
      那里没有 `bCinematicFallback` 时会用默认值 1（开）。想关就在 MCM 里关，或往那份 ini 的
      `[Settings]` 下加一行 `bCinematicFallback=0`。
-3. 启用该 mod（当前两个配置都未启用），按之前的方案保留
-   `bGeneralSubtitles=1`、`bDialogueSubtitles=0`，并保证电影镜头那边 `bFilmScenesAuto` 按你想要设置。
+3. 启用该 mod，保留 `bGeneralSubtitles=1`、`bShowSpeakerName=1`；要显示对话字幕说话人
+   需把 `bDialogueSubtitles=1`（在 `overwrite\MCM\Settings\FloatingSubtitles.ini`，并确认原版
+   `Skyrim.ini` 的 `[Interface]` 里 `bDialogueSubtitles=1`，默认开）。电影镜头那边
+   `bFilmScenesAuto` 按你想要设置。
 4. 进游戏测试：站定看两 NPC 聊天被拍时，字幕应显示在屏幕底部固定位置而不是头顶；
    拍摄结束字幕应回到头顶。MCM 里可切换开关对比。
 
