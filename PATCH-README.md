@@ -3,7 +3,7 @@
 本分支含四个补丁：`cinematic-fallback`（电影镜头回退）、
 `onscreen-clamp`（锚点出画时夹回画面内）、
 `dialogue-speaker-name`（对话字幕显示说话人）与
-`pua-dragon-fallback`（龙语 PUA 字符回退原版 HUD）。
+`pua-dragon-fallback` / `pua-dual-subtitle`（龙语 PUA 双通道显示）。
 
 ## 补丁四：龙语 PUA 字符回退 (pua-dragon-fallback) + CJK 标签处理
 
@@ -16,18 +16,22 @@ ImGui 自己加载的 TTF 字体没有这些字形，于是浮动字幕里整段
 **做法**：
 
 1. `Manager.cpp` 新增 `ContainsPrivateUseChars()`；`UpdateSubtitleInfo()` 对含 PUA
-   的一般字幕走 `BuildOffscreenSubtitle()` 并 `kSkip`，整条交还原版 HUD 通道。
-   Scaleform 自带 Dragon_script 字形与 `<br>` 换行，所以龙语显示假名、换行正常。
-2. `Subtitles.cpp` 的 `WrapCJKText()` 复用 `SplitText()` 处理 `<br>` 换行，并剥离
+   的一般字幕走 `BuildOffscreenSubtitle()` 并 `kSkip`，把**未经修改的原文**交给
+   Scaleform 固定底部通道（自带 Dragon_script 字形与 `<br>` 换行，龙语显示假名）。
+2. `pua-dual-subtitle`：同一分支额外设置 `kDraw` 并计算可见性/透明度；`Draw()` 对
+   含 PUA 的字幕调用新增的 `StripPrivateUseChars()`，丢掉 `<br>` 之前的龙语段
+   （或逐字符剔除 PUA 码位），让浮动字幕只显示中文翻译。纯龙语无翻译时跳过浮动绘制。
+3. `Subtitles.cpp` 的 `WrapCJKText()` 复用 `SplitText()` 处理 `<br>` 换行，并剥离
    `<font ...>` 等标签，避免中文行里出现字面标签文本。
 
 | 文件 | 改动 |
 |---|---|
-| `src/Manager.cpp` | 新增 `ContainsPrivateUseChars()`；`UpdateSubtitleInfo()` 增 PUA 回退分支 |
+| `src/Manager.cpp` | 新增 `ContainsPrivateUseChars()` / `StripPrivateUseChars()`；`UpdateSubtitleInfo()` 增 PUA 双通道分支；`DrawProcessedSubtitle()` 改收 `std::string`；`Draw()` 绘制剥离版 |
+| `src/Manager.h` | `DrawProcessedSubtitle()` 签名改为 `const std::string&` |
 | `src/Subtitles.cpp` | `WrapCJKText()` 改为按 `SplitText()` 分段、剥离标签 |
 
-**验证要点**：龙吼台词在底部固定字幕显示假名龙语 + 正确换行（与未浮动时一致），
-不再出现 `????` 或字面 `<br>`；普通中文浮动字幕照常头顶显示。
+**验证要点**：龙吼台词底部固定字幕显示假名龙语 + 正确换行（与未浮动时一致），
+同时头顶浮动字幕显示中文翻译；两处都不再出现 `????` 或字面 `<br>`；普通中文浮动字幕照常显示。
 
 ---
 

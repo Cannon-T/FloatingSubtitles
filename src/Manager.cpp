@@ -1,6 +1,7 @@
 #include "Manager.h"
 
 #include <algorithm>
+#include <string_view>
 
 #include "Compatibility.h"
 #include "ImGui/Util.h"
@@ -9,13 +10,13 @@
 
 namespace
 {
-	// [PATCH: pua-dragon-fallback]
+	// [PATCH: pua-dragon-fallback / pua-dual-subtitle]
 	// The Chinese localization encodes dragon language in the Unicode Private
 	// Use Area (U+E027-U+E049), whose glyphs only exist in Scaleform's
 	// Dragon_script SWF font. ImGui's TTF fonts have no glyphs there and render
-	// every character as '?'. Detect PUA characters so such lines can be handed
-	// back to the vanilla HUD/DialogueMenu channel, which renders them as kana
-	// and also understands <br> line breaks natively.
+	// every character as '?'. Detect PUA characters so the untouched original
+	// can be shown on the fixed Scaleform subtitle while the floating copy is
+	// stripped down to its localized translation.
 	bool ContainsPrivateUseChars(const char* a_text)
 	{
 		if (!a_text) {
@@ -34,6 +35,57 @@ namespace
 			++p;
 		}
 		return false;
+	}
+
+	// [PATCH: pua-dual-subtitle]
+	// Build the ImGui-safe floating copy of a dragon-language subtitle. ANK-style
+	// lines are "<dragon>！<br>（龙吼：translation）", so dropping the dragon run
+	// up to the first <br> avoids leaving stray punctuation next to the Chinese
+	// translation. For any other layout, strip PUA code points individually.
+	std::string StripPrivateUseChars(const std::string& a_text)
+	{
+		std::size_t brEnd = std::string::npos;
+		for (std::size_t i = 0; i + 2 < a_text.size(); ++i) {
+			if (a_text[i] == '<' && (a_text[i + 1] == 'b' || a_text[i + 1] == 'B') &&
+				(a_text[i + 2] == 'r' || a_text[i + 2] == 'R')) {
+				if (const auto gt = a_text.find('>', i + 3); gt != std::string::npos) {
+					brEnd = gt + 1;
+					break;
+				}
+			}
+		}
+		if (brEnd != std::string::npos && ContainsPrivateUseChars(a_text.substr(0, brEnd).c_str())) {
+			return a_text.substr(brEnd);
+		}
+
+		const std::string_view view(a_text);
+		std::string           out;
+		out.reserve(view.size());
+		for (std::size_t i = 0; i < view.size();) {
+			const auto  c = static_cast<unsigned char>(view[i]);
+			std::size_t len = 1;
+			if (c >= 0xF0) {
+				len = 4;
+			} else if (c >= 0xE0) {
+				len = 3;
+			} else if (c >= 0xC0) {
+				len = 2;
+			}
+			len = std::min(len, view.size() - i);
+
+			bool isPUA = false;
+			if (len == 3 && (c == 0xEE || c == 0xEF)) {
+				const std::uint32_t cp = ((c & 0x0F) << 12) |
+					((static_cast<unsigned char>(view[i + 1]) & 0x3F) << 6) |
+					(static_cast<unsigned char>(view[i + 2]) & 0x3F);
+				isPUA = cp >= 0xE000 && cp <= 0xF8FF;
+			}
+			if (!isPUA) {
+				out.append(view.substr(i, len));
+			}
+			i += len;
+		}
+		return out;
 	}
 
 	// [PATCH: onscreen-clamp]
@@ -268,7 +320,7 @@ const DualSubtitle& Manager::GetProcessedSubtitle(const RE::BSString& a_subtitle
 	return it->second;
 }
 
-void Manager::DrawProcessedSubtitle(const RE::BSString& a_subtitle, DualSubtitle::ScreenParams a_params)
+void Manager::DrawProcessedSubtitle(const std::string& a_subtitle, DualSubtitle::ScreenParams a_params)
 {
 	{
 		ReadLocker writeLock(subtitleLock);
@@ -347,14 +399,22 @@ void Manager::UpdateSubtitleInfo(RE::SubtitleInfoEx& a_subInfo, bool a_buildOffs
 		return;
 	}
 
-	// [PATCH: pua-dragon-fallback] Dragon shout lines contain PUA glyphs that
-	// only Scaleform's Dragon_script font can draw. Route them to the vanilla
-	// subtitle channel (fixed bottom position) instead of ImGui floating text.
+	// [PATCH: pua-dragon-fallback / pua-dual-subtitle] Dragon shout lines contain
+	// PUA glyphs that only Scaleform's Dragon_script font can draw. Show the
+	// untouched original on the fixed bottom subtitle (via offscreenSub) and
+	// ALSO mark it for floating drawing; Draw() strips the PUA run so the
+	// floating copy displays just the localized translation without '????'.
 	if (ContainsPrivateUseChars(a_subInfo.subtitle.c_str())) {
 		if (a_buildOffscreenSubs) {
 			BuildOffscreenSubtitle(ref, a_subInfo.subtitle, false);
 		}
 		a_subInfo.setFlag(SubtitleFlag::kSkip, true);
+		if (ref->IsActor()) {
+			CalculateVisibility(a_subInfo);
+			a_subInfo.setFlag(SubtitleFlag::kDraw,
+				!a_subInfo.isFlagSet(SubtitleFlag::kObscured) || settings.obscuredSubtitleAlpha > 0.0f);
+			CalculateAlphaModifier(a_subInfo);
+		}
 		return;
 	}
 
@@ -636,7 +696,17 @@ void Manager::Draw()
 						params.speakerName.clear();
 					}
 
-					DrawProcessedSubtitle(subInfo.subtitle, params);
+					std::string text = subInfo.subtitle.c_str();
+					if (ContainsPrivateUseChars(text.c_str())) {
+						// [PATCH: pua-dual-subtitle] The fixed bottom subtitle keeps
+						// the original dragon glyphs; the floating copy gets only the
+						// Chinese translation so ImGui never draws '????'.
+						text = StripPrivateUseChars(text);
+						if (text.empty()) {
+							continue;
+						}
+					}
+					DrawProcessedSubtitle(text, params);
 				}
 			}
 		}
