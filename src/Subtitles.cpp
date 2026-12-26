@@ -28,6 +28,11 @@ void Subtitle::WrapTextImpl()
 
 void Subtitle::WrapCJKText(std::vector<Line>& lines, const std::string& text, std::uint32_t maxLineWidth)
 {
+	// [PATCH: cjk-tag-handling] CJK lines used to be split character by character,
+	// which rendered <br> and <font ...> tags as literal text. Reuse SplitText so
+	// <br> becomes a real line break and markup tags are stripped before drawing.
+	static const boost::regex anyTag(R"(<[^>]+>)", boost::regex::optimize);
+
 	Line   currentLine;
 	size_t currentLineLength = 0;
 
@@ -43,21 +48,29 @@ void Subtitle::WrapCJKText(std::vector<Line>& lines, const std::string& text, st
 		currentLineLength = 0;
 	};
 
-	std::size_t i = 0;
-
-	while (i < text.size()) {
-		auto charLen = GetUTF8CharLength(text, i);
-		auto ch = text.substr(i, charLen);
-
-		if (currentLineLength + ch.size() > maxLineWidth && !currentLine.words.empty()) {
+	const auto append_char = [&](const std::string& a_ch) {
+		if (currentLineLength + a_ch.size() > maxLineWidth && !currentLine.words.empty()) {
 			flush_line();
 		}
 
-		ImVec2 charSize = ImGui::CalcTextSize(ch.c_str());
-		currentLine.words.emplace_back(ch, charSize, false);
-		currentLineLength += ch.size();
+		ImVec2 charSize = ImGui::CalcTextSize(a_ch.c_str());
+		currentLine.words.emplace_back(a_ch, charSize, false);
+		currentLineLength += a_ch.size();
+	};
 
-		i += charLen;
+	for (const auto& token : SplitText(text)) {
+		if (token == "<BR_MARKER>") {
+			flush_line();
+			continue;
+		}
+
+		const std::string clean = boost::regex_replace(token, anyTag, "");
+		std::size_t       i = 0;
+		while (i < clean.size()) {
+			auto charLen = GetUTF8CharLength(clean, i);
+			append_char(clean.substr(i, charLen));
+			i += charLen;
+		}
 	}
 
 	if (!currentLine.words.empty()) {

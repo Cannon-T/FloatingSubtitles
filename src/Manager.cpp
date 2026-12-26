@@ -9,6 +9,33 @@
 
 namespace
 {
+	// [PATCH: pua-dragon-fallback]
+	// The Chinese localization encodes dragon language in the Unicode Private
+	// Use Area (U+E027-U+E049), whose glyphs only exist in Scaleform's
+	// Dragon_script SWF font. ImGui's TTF fonts have no glyphs there and render
+	// every character as '?'. Detect PUA characters so such lines can be handed
+	// back to the vanilla HUD/DialogueMenu channel, which renders them as kana
+	// and also understands <br> line breaks natively.
+	bool ContainsPrivateUseChars(const char* a_text)
+	{
+		if (!a_text) {
+			return false;
+		}
+
+		const auto* p = reinterpret_cast<const unsigned char*>(a_text);
+		while (*p) {
+			if ((*p == 0xEE || *p == 0xEF) && p[1] && p[2] &&
+				(p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
+				const std::uint32_t cp = ((*p & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+				if (cp >= 0xE000 && cp <= 0xF8FF) {
+					return true;
+				}
+			}
+			++p;
+		}
+		return false;
+	}
+
 	// [PATCH: onscreen-clamp]
 	// Keep the whole wrapped subtitle block inside the viewport. Visibility is
 	// tested against the speaker's body, but the anchor is the head node plus
@@ -315,6 +342,17 @@ void Manager::UpdateSubtitleInfo(RE::SubtitleInfoEx& a_subInfo, bool a_buildOffs
 	if (isDialogueSpeaker) {
 		if (a_buildOffscreenSubs) {
 			BuildOffscreenSubtitle(ref, a_subInfo.subtitle, true);
+		}
+		a_subInfo.setFlag(SubtitleFlag::kSkip, true);
+		return;
+	}
+
+	// [PATCH: pua-dragon-fallback] Dragon shout lines contain PUA glyphs that
+	// only Scaleform's Dragon_script font can draw. Route them to the vanilla
+	// subtitle channel (fixed bottom position) instead of ImGui floating text.
+	if (ContainsPrivateUseChars(a_subInfo.subtitle.c_str())) {
+		if (a_buildOffscreenSubs) {
+			BuildOffscreenSubtitle(ref, a_subInfo.subtitle, false);
 		}
 		a_subInfo.setFlag(SubtitleFlag::kSkip, true);
 		return;

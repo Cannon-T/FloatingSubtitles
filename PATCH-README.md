@@ -1,8 +1,35 @@
 # 浮动字幕补丁集（cinematic-fallback 分支）
 
-本分支含三个补丁：`cinematic-fallback`（电影镜头回退）、
-`onscreen-clamp`（锚点出画时夹回画面内）与
-`dialogue-speaker-name`（对话字幕显示说话人）。
+本分支含四个补丁：`cinematic-fallback`（电影镜头回退）、
+`onscreen-clamp`（锚点出画时夹回画面内）、
+`dialogue-speaker-name`（对话字幕显示说话人）与
+`pua-dragon-fallback`（龙语 PUA 字符回退原版 HUD）。
+
+## 补丁四：龙语 PUA 字符回退 (pua-dragon-fallback) + CJK 标签处理
+
+**问题**：ANK / 大学汉化把龙语编码为 Unicode 私用区码位（U+E027–U+E049），
+字形只存在于 Scaleform 的 `Dragon_script` SWF 字体里，游戏中显示为假名。
+ImGui 自己加载的 TTF 字体没有这些字形，于是浮动字幕里整段龙语变成一串 `?`；
+同时 `WrapCJKText()` 逐字符硬切，完全不解析 `<br>` / `<font>` 标签，导致
+`<br>` 被当成字面文字显示出来。
+
+**做法**：
+
+1. `Manager.cpp` 新增 `ContainsPrivateUseChars()`；`UpdateSubtitleInfo()` 对含 PUA
+   的一般字幕走 `BuildOffscreenSubtitle()` 并 `kSkip`，整条交还原版 HUD 通道。
+   Scaleform 自带 Dragon_script 字形与 `<br>` 换行，所以龙语显示假名、换行正常。
+2. `Subtitles.cpp` 的 `WrapCJKText()` 复用 `SplitText()` 处理 `<br>` 换行，并剥离
+   `<font ...>` 等标签，避免中文行里出现字面标签文本。
+
+| 文件 | 改动 |
+|---|---|
+| `src/Manager.cpp` | 新增 `ContainsPrivateUseChars()`；`UpdateSubtitleInfo()` 增 PUA 回退分支 |
+| `src/Subtitles.cpp` | `WrapCJKText()` 改为按 `SplitText()` 分段、剥离标签 |
+
+**验证要点**：龙吼台词在底部固定字幕显示假名龙语 + 正确换行（与未浮动时一致），
+不再出现 `????` 或字面 `<br>`；普通中文浮动字幕照常头顶显示。
+
+---
 
 ## 补丁三：对话字幕显示说话人 (dialogue-speaker-name)
 
